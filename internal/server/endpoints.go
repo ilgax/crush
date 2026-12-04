@@ -55,7 +55,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 		apigen.Post("/v1/workspaces").
 			Summary("Create workspace").
 			Tags("workspaces").
-			Accepts(proto.Workspace{}).
+			Accepts(proto.CreateWorkspaceRequest{}).
 			Responds(proto.Workspace{}).
 			Fails(400, 500).
 			Handle(c.handlePostWorkspaces),

@@ -87,14 +87,14 @@ func (c *controllerV1) handleGetWorkspace(w http.ResponseWriter, r *http.Request
 
 // handlePostWorkspaces creates a new workspace.
 func (c *controllerV1) handlePostWorkspaces(w http.ResponseWriter, r *http.Request) {
-	var args proto.Workspace
-	if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+	var req proto.CreateWorkspaceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		c.server.logError(r, "Failed to decode request", "error", err)
 		jsonError(w, http.StatusBadRequest, "failed to decode request")
 		return
 	}
 
-	_, result, err := c.backend.CreateWorkspace(args)
+	_, result, err := c.backend.CreateWorkspace(req.Workspace())
 	if err != nil {
 		c.handleError(w, r, err)
 		return

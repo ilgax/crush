@@ -55,6 +55,43 @@ type Workspace struct {
 	Skills []SkillState `json:"skills,omitempty"`
 }
 
+// CreateWorkspaceRequest is the body of a workspace creation request. It
+// carries the subset of [Workspace] the server reads: Path and ClientID
+// are required, everything else is optional. Fields the server fills in
+// on its own (such as ID, Config and Skills) are only part of the
+// response.
+type CreateWorkspaceRequest struct {
+	Path     string `json:"path"`
+	ClientID string `json:"client_id"`
+
+	PermissionMode WorkspacePermissionMode `json:"permission_mode,omitempty"`
+	Debug          bool                    `json:"debug,omitempty"`
+	DataDir        string                  `json:"data_dir,omitempty"`
+	Version        string                  `json:"version,omitempty"`
+	// Env is the client's environment.
+	Env []string `json:"env,omitempty"`
+	// Channels lists the MCP servers opted in as channels.
+	Channels []string `json:"channels,omitempty"`
+	// Prompts replaces built-in prompts, keyed by prompt name. Paths are
+	// absolute.
+	Prompts config.PromptPaths `json:"prompts,omitempty"`
+}
+
+// Workspace returns the request as the [Workspace] the backend consumes.
+func (r CreateWorkspaceRequest) Workspace() Workspace {
+	return Workspace{
+		Path:           r.Path,
+		ClientID:       r.ClientID,
+		PermissionMode: r.PermissionMode,
+		Debug:          r.Debug,
+		DataDir:        r.DataDir,
+		Version:        r.Version,
+		Env:            r.Env,
+		Channels:       r.Channels,
+		Prompts:        r.Prompts,
+	}
+}
+
 // Error represents an error response.
 type Error struct {
 	Message string `json:"message"`
