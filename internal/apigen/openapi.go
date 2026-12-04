@@ -10,16 +10,36 @@ import (
 
 // Info carries the top-level API metadata for the OpenAPI document.
 type Info struct {
-	Title       string
-	Version     string
-	Description string
+	Title       string `json:"title"`
+	Version     string `json:"version"`
+	Description string `json:"description,omitempty"`
+
+	// ErrorBody is an example value of the JSON body the API returns for
+	// the status codes endpoints declare with Fails, e.g. proto.Error{}.
+	// Its schema is derived the same way as request and response bodies,
+	// so it follows the type. When nil, error responses have no body
+	// schema. It is not part of the document's info object.
+	ErrorBody any `json:"-"`
 }
 
 // document is an OpenAPI 3.1 document rooted at the API's base path.
 type document struct {
 	OpenAPI string              `json:"openapi"`
 	Info    Info                `json:"info"`
+	Servers []server            `json:"servers,omitempty"`
 	Paths   map[string]pathItem `json:"paths"`
+
+	Components *componentsObject `json:"components,omitempty"`
+}
+
+// server is an OpenAPI server object. Its URL is relative to wherever the
+// document was fetched from, which is how the base path is conveyed.
+type server struct {
+	URL string `json:"url"`
+}
+
+type componentsObject struct {
+	Schemas map[string]*Schema `json:"schemas"`
 }
 
 type pathItem map[string]operation
@@ -55,23 +75,31 @@ type specResponse struct {
 	Content     map[string]mediaType `json:"content,omitempty"`
 }
 
-var errorSchema = &Schema{
-	Type: "object",
-	Properties: map[string]*Schema{
-		"error": {Type: "string"},
-	},
-	Required: []string{"error"},
-}
-
 // SpecJSON renders the endpoints as an OpenAPI 3.1 JSON document. Base
 // is the API's base path (e.g. "/v1"); endpoint paths are relative to
 // it. The output is deterministic: map keys are sorted by
 // encoding/json.
+//
+// Paths are relative to base, which is emitted as the document's only
+// server URL so generated clients call the right URLs. It is omitted
+// when base is empty.
+//
+// Named structs reachable from request, response and error bodies are
+// emitted once under components.schemas and referenced with $ref; see
+// [components] for how names are chosen.
 func SpecJSON(info Info, base string, endpoints []Endpoint) ([]byte, error) {
 	doc := document{
-		OpenAPI: "3.2.1",
+		OpenAPI: "3.1.0",
 		Info:    info,
 		Paths:   map[string]pathItem{},
+	}
+	if base != "" {
+		doc.Servers = []server{{URL: base}}
+	}
+	comps := newComponents()
+	var errorSchema *Schema
+	if info.ErrorBody != nil {
+		errorSchema = comps.ref(info.ErrorBody)
 	}
 	for _, e := range endpoints {
 		path := strings.TrimPrefix(e.path, base)
@@ -94,7 +122,7 @@ func SpecJSON(info Info, base string, endpoints []Endpoint) ([]byte, error) {
 			op.RequestBody = &requestBody{
 				Required: true,
 				Content: map[string]mediaType{
-					"application/json": {Schema: SchemaOf(e.request)},
+					"application/json": {Schema: comps.ref(e.request)},
 				},
 			}
 		}
@@ -107,17 +135,18 @@ func SpecJSON(info Info, base string, endpoints []Endpoint) ([]byte, error) {
 			}
 		case e.response != nil:
 			ok.Content = map[string]mediaType{
-				"application/json": {Schema: SchemaOf(e.response)},
+				"application/json": {Schema: comps.ref(e.response)},
 			}
 		}
 		op.Responses[strconv.Itoa(status)] = ok
 		for _, code := range e.errors {
-			op.Responses[strconv.Itoa(code)] = specResponse{
-				Description: http.StatusText(code),
-				Content: map[string]mediaType{
+			resp := specResponse{Description: http.StatusText(code)}
+			if errorSchema != nil {
+				resp.Content = map[string]mediaType{
 					"application/json": {Schema: errorSchema},
-				},
+				}
 			}
+			op.Responses[strconv.Itoa(code)] = resp
 		}
 
 		item := doc.Paths[path]
@@ -126,6 +155,9 @@ func SpecJSON(info Info, base string, endpoints []Endpoint) ([]byte, error) {
 			doc.Paths[path] = item
 		}
 		item[strings.ToLower(e.method)] = op
+	}
+	if schemas := comps.schemas(); len(schemas) > 0 {
+		doc.Components = &componentsObject{Schemas: schemas}
 	}
 	return json.MarshalIndent(doc, "", "  ")
 }

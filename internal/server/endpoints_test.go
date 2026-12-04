@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/crush/internal/apigen"
 	"github.com/stretchr/testify/require"
 )
 
@@ -93,7 +94,7 @@ func TestDocsEndpoints(t *testing.T) {
 		Paths   map[string]map[string]json.RawMessage `json:"paths"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&spec))
-	require.Equal(t, "3.2.1", spec.OpenAPI)
+	require.Equal(t, "3.1.0", spec.OpenAPI)
 
 	// One spec operation per registered endpoint (paths with multiple
 	// methods contribute one operation each).
@@ -107,4 +108,135 @@ func TestDocsEndpoints(t *testing.T) {
 		count++
 	}
 	require.Len(t, c.endpoints(), count)
+}
+
+// TestSpecComponents checks the OpenAPI document for the real routes
+// declares named schemas and that every $ref resolves.
+func TestSpecComponents(t *testing.T) {
+	t.Parallel()
+	c := &controllerV1{}
+	data, err := apigen.SpecJSON(apiInfo, apiBase, c.endpoints())
+	require.NoError(t, err)
+
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(data, &doc))
+
+	components, ok := doc["components"].(map[string]any)
+	require.True(t, ok, "spec has no components")
+	schemas, ok := components["schemas"].(map[string]any)
+	require.True(t, ok, "spec has no components.schemas")
+	for _, name := range []string{"Session", "Message", "Workspace", "CreateWorkspaceRequest", "Error"} {
+		require.Contains(t, schemas, name)
+	}
+
+	// Every reference, anywhere in the document, resolves.
+	const prefix = "#/components/schemas/"
+	refs := 0
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, child := range v {
+				if ref, ok := child.(string); ok && k == "$ref" {
+					refs++
+					require.True(t, strings.HasPrefix(ref, prefix), "unexpected ref %q", ref)
+					require.Contains(t, schemas, strings.TrimPrefix(ref, prefix), "dangling ref %q", ref)
+					continue
+				}
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	walk(doc)
+	require.NotZero(t, refs)
+
+	// Names must be valid component keys.
+	for name := range schemas {
+		require.Regexp(t, `^[a-zA-Z0-9._-]+$`, name)
+	}
+}
+
+// TestSpecErrorBodyMatchesWire checks that the documented error schema
+// describes what jsonError writes.
+func TestSpecErrorBodyMatchesWire(t *testing.T) {
+	t.Parallel()
+	c := &controllerV1{}
+	data, err := apigen.SpecJSON(apiInfo, apiBase, c.endpoints())
+	require.NoError(t, err)
+
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required []string `json:"required"`
+				Props    map[string]struct {
+					Type string `json:"type"`
+				} `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(data, &doc))
+	errSchema := doc.Components.Schemas["Error"]
+	require.Equal(t, []string{"message"}, errSchema.Required)
+	require.Equal(t, "string", errSchema.Props["message"].Type)
+
+	rec := httptest.NewRecorder()
+	jsonError(rec, http.StatusBadRequest, "boom")
+	var body map[string]string
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
+	require.Equal(t, map[string]string{"message": "boom"}, body)
+}
+
+// TestSpecCreateWorkspaceRequest checks only the fields the handler
+// needs are required when creating a workspace.
+func TestSpecCreateWorkspaceRequest(t *testing.T) {
+	t.Parallel()
+	c := &controllerV1{}
+	data, err := apigen.SpecJSON(apiInfo, apiBase, c.endpoints())
+	require.NoError(t, err)
+
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required []string `json:"required"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(data, &doc))
+	require.ElementsMatch(t, []string{"path", "client_id"},
+		doc.Components.Schemas["CreateWorkspaceRequest"].Required)
+	require.Contains(t, doc.Components.Schemas["Workspace"].Required, "id")
+}
+
+// TestSpecServers checks the spec's server URL plus each path gives back
+// the registered route.
+func TestSpecServers(t *testing.T) {
+	t.Parallel()
+	c := &controllerV1{}
+	data, err := apigen.SpecJSON(apiInfo, apiBase, c.endpoints())
+	require.NoError(t, err)
+
+	var doc struct {
+		Servers []struct {
+			URL string `json:"url"`
+		} `json:"servers"`
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	require.NoError(t, json.Unmarshal(data, &doc))
+	require.Len(t, doc.Servers, 1)
+	require.Equal(t, "/v1", doc.Servers[0].URL)
+
+	for _, e := range c.endpoints() {
+		found := false
+		for path, item := range doc.Paths {
+			if _, ok := item[strings.ToLower(e.Method())]; ok && doc.Servers[0].URL+path == e.Path() {
+				found = true
+				break
+			}
+		}
+		require.True(t, found, "no spec operation for %s %s", e.Method(), e.Path())
+	}
 }

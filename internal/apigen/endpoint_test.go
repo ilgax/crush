@@ -1,7 +1,6 @@
 package apigen
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -164,7 +163,7 @@ func TestSpecJSON(t *testing.T) {
 	require.NoError(t, err)
 	text := string(data)
 
-	require.Contains(t, text, `"openapi": "3.2.1"`)
+	require.Contains(t, text, `"openapi": "3.1.0"`)
 	require.Contains(t, text, `"/things"`)
 	require.Contains(t, text, `"/things/{id}/events"`)
 	require.Contains(t, text, `"text/event-stream"`)
@@ -195,13 +194,4 @@ func TestRenderDocs(t *testing.T) {
 	require.Contains(t, html, "Thing ID")
 	require.Contains(t, html, "count")
 	require.Contains(t, html, "openapi.json")
-}
-
-func TestErrorSchemaShape(t *testing.T) {
-	t.Parallel()
-	// The shared error schema must stay aligned with the error JSON
-	// handlers actually write: {"error": "..."}.
-	data, err := json.Marshal(errorSchema)
-	require.NoError(t, err)
-	require.Contains(t, string(data), `"error"`)
 }

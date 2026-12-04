@@ -4,12 +4,15 @@ import (
 	"net/http"
 
 	"github.com/charmbracelet/crush/internal/apigen"
+	"github.com/charmbracelet/crush/internal/proto"
 )
 
 // apiInfo is the top-level metadata for the Crush API documentation.
 var apiInfo = apigen.Info{
 	Title:   "Crush API",
 	Version: "1.0",
+	// Handlers report failures through jsonError, which writes proto.Error.
+	ErrorBody: proto.Error{},
 }
 
 // apiBase is the base path shared by all v1 endpoints.
