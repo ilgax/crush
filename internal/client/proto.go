@@ -150,6 +150,13 @@ func (c *Client) SubscribeEvents(ctx context.Context, id string) (<-chan any, er
 				continue
 			}
 
+			// The server numbers events with id: lines so that clients can
+			// resume a dropped stream. This client refetches its state when
+			// it reconnects instead, so it has no use for them.
+			if bytes.HasPrefix(line, []byte("id:")) {
+				continue
+			}
+
 			data, ok := bytes.CutPrefix(line, []byte("data:"))
 			if !ok {
 				slog.Warn("Invalid event format", "line", string(line))

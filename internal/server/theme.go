@@ -73,7 +73,7 @@ func (c *controllerV1) replayHostTheme(w http.ResponseWriter, r *http.Request, f
 	if err != nil || st.Theme == nil {
 		return nil
 	}
-	return c.writeEvent(w, r, flusher, pubsub.Event[proto.HostThemeState]{
+	return c.writeEvent(w, r, flusher, "", pubsub.Event[proto.HostThemeState]{
 		Type:    pubsub.UpdatedEvent,
 		Payload: st,
 	})
@@ -90,7 +90,7 @@ func (c *controllerV1) replayClientSessions(w http.ResponseWriter, r *http.Reque
 		return nil
 	}
 	for _, s := range sessions {
-		if err := c.writeEvent(w, r, flusher, pubsub.Event[proto.ClientSession]{
+		if err := c.writeEvent(w, r, flusher, "", pubsub.Event[proto.ClientSession]{
 			Type:    pubsub.UpdatedEvent,
 			Payload: s,
 		}); err != nil {

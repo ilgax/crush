@@ -168,6 +168,9 @@ type Backend struct {
 	createGrace time.Duration
 	lingerDelay time.Duration
 	detachGrace time.Duration
+	// replaySize is how many events a workspace keeps for streams that
+	// reconnect; see [DefaultEventReplaySize].
+	replaySize int
 }
 
 // clientState tracks one client's claim on a workspace.
@@ -261,6 +264,11 @@ type Workspace struct {
 	sessions     *pubsub.Broker[proto.ClientSession]
 	sessionsOnce sync.Once
 
+	// events numbers and buffers the workspace's events for the event
+	// streams; see [eventLog]. It is created by the first stream.
+	events       *eventLog
+	eventLogOnce sync.Once
+
 	// themeMu guards hostTheme. It is held only briefly (no IO) and never
 	// together with clientsMu.
 	themeMu sync.Mutex
@@ -342,6 +350,7 @@ func New(ctx context.Context, cfg *config.ConfigStore, shutdownFn ShutdownFunc) 
 		createGrace:  DefaultCreateGrace,
 		lingerDelay:  idleShutdownDelayFromEnv(),
 		detachGrace:  durationFromEnv("CRUSH_SERVER_DETACH_GRACE", DefaultDetachGrace),
+		replaySize:   countFromEnv("CRUSH_SERVER_REPLAY_BUFFER", DefaultEventReplaySize),
 		idleShutdown: true,
 		autoClose:    true,
 	}
@@ -366,6 +375,27 @@ func durationFromEnv(name string, def time.Duration) time.Duration {
 		}
 	}
 	return def
+}
+
+// countFromEnv reads a non-negative whole number from the named
+// environment variable, falling back to def when it is unset or
+// unparseable. Zero is accepted.
+func countFromEnv(name string, def int) int {
+	if v := os.Getenv(name); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return def
+}
+
+// SetEventReplaySize overrides how many events a workspace keeps for
+// streams that reconnect. It applies to workspaces whose event log does not
+// exist yet. Intended for tests.
+func (b *Backend) SetEventReplaySize(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.replaySize = max(n, 0)
 }
 
 // SetCreateGrace overrides the create-grace window. Intended for tests

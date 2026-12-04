@@ -52,6 +52,22 @@ func (b *Backend) SubscribeEventsWithOverflow(ctx context.Context, workspaceID s
 	return events, overflow, nil
 }
 
+// OpenEventStream attaches a client to the workspace's event stream.
+// lastEventID is the ID of the last event the client saw, as written to its
+// previous stream, or "" for a client that is not resuming. The returned
+// stream holds the events the client missed, or says that it has to refetch,
+// followed by the live events, with none lost or repeated in between.
+func (b *Backend) OpenEventStream(ctx context.Context, workspaceID, lastEventID string) (*EventStream, error) {
+	ws, err := b.GetWorkspace(workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	size := b.replaySize
+	b.mu.Unlock()
+	return ws.eventLog(size).open(ctx, lastEventID), nil
+}
+
 // RootSessionID resolves sessionID to its top-level session by walking
 // the parent chain. Subagent sessions (created by the agent tool or
 // agentic fetch) carry derived IDs; their interactive prompts are

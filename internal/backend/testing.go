@@ -69,3 +69,17 @@ func WorkspaceLiveStreamCountForTest(ws *Workspace) int {
 	}
 	return n
 }
+
+// WorkspaceEventsRecordedForTest returns how many events the workspace's
+// event log has numbered so far, or 0 before its first stream. The log
+// records events asynchronously, so tests that publish a burst and then
+// depend on how streams fared wait on this.
+func WorkspaceEventsRecordedForTest(ws *Workspace) uint64 {
+	l := ws.events
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.last
+}

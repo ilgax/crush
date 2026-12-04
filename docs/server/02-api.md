@@ -180,9 +180,10 @@ want closed.
 
 ## Events
 
-The event stream uses Server-Sent Events. Each event is a single `data:` line
-followed by a blank line. The server sends no `event:` or `id:` lines and no
-keepalives, so a quiet workspace sends nothing at all.
+The event stream uses Server-Sent Events. Each event is a `data:` line followed
+by a blank line, with an `id:` line before it for events you can resume from
+(see [When you connect](#when-you-connect)). The server sends no `event:` lines
+and no keepalives, so a quiet workspace sends nothing at all.
 
 This is what the server sent when a session was created:
 
@@ -224,6 +225,7 @@ returns. A `session` event, for example, carries the same object as
 | `client_session`               | A client switched to another session.                                                                    |
 | `host_theme`                   | A host application set or cleared the theme. See [Theme](#theme).                                        |
 | `update_available`             | A newer version of Crush is out.                                                                         |
+| `resync_required`              | You asked to resume the stream, but the server can't. See [When you connect](#when-you-connect).         |
 
 A `message` event always carries the whole message, not just what changed. While
 the agent is writing, you'll get one `created` event and then a stream of
@@ -236,9 +238,46 @@ message has a `role` (`user`, `assistant`, `tool`, or `system`) and a list of
 
 Right after you connect, the server sends the current theme, if a host has set
 one, and a `client_session` event for each client that's looking at a session.
-Nothing else is replayed, and events from while you were away are gone for good.
-So after a reconnect, fetch whatever you show again, like the session list or
-the messages in the open session.
+These have no `id:` line, and you get them again every time you connect.
+
+Every other event has one, like `id: 3f9a1c0e52b7-1042`. The part before the dash
+names the run of the workspace's event log, and the number after it goes up with
+every event. The server remembers the last 1024 events of a workspace, and keeps
+only the newest update of each message. `CRUSH_SERVER_REPLAY_BUFFER` changes the
+number of events, and `0` keeps none (see [Options](/server/index#options)).
+
+If your stream drops, connect again and say where you left off, with the ID of
+the last event you got. Send it as a `Last-Event-ID` header, which is what
+`EventSource` does by itself, or as a `last_event_id` query parameter for
+clients that can't set headers. The header wins if you send both.
+
+```bash
+curl --unix-socket "$sock" -N -H "Last-Event-ID: 3f9a1c0e52b7-1042" \
+  "http://crush/v1/workspaces/$ws/events?client_id=$client_id"
+```
+
+The server sends the events you missed, oldest first, and then carries on with
+live ones. Nothing is skipped or sent twice. Replayed events follow the rules in
+[Prompts and sessions](#prompts-and-sessions) for the session you're looking at
+now, and a prompt that was answered while you were away isn't sent at all. If
+you haven't told the server which session you're looking at, you get no
+permission requests or questions in the replay. Live `tool_progress` output isn't
+replayed.
+
+When the server can't pick up where you left off, it sends one event first, with
+no `id:` line, and then goes on with live events:
+
+```json
+data: {"type":"resync_required","payload":{"reason":"too_old"}}
+```
+
+The `reason` is `too_old` when the events you missed have fallen out of the
+buffer, or `unknown_id` when the ID isn't one this workspace gave out. That
+happens after the server restarted, or when the workspace was closed and opened
+again, and the ID may be one you made up. Either way, fetch whatever you show
+again, like the session list or the messages in the open session, and keep the
+live events that follow. A connection with no `Last-Event-ID` gets no replay and
+no `resync_required`, so a new client should fetch its state when it starts.
 
 ### Prompts and sessions
 

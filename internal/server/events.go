@@ -241,6 +241,8 @@ func wrapEvent(ev any) *pubsub.Payload {
 			Type:    e.Type,
 			Payload: proto.ToolProgress(e.Payload),
 		})
+	case proto.ResyncRequired:
+		return envelope(pubsub.PayloadTypeResyncRequired, e)
 	default:
 		slog.Warn("Unrecognized event type for SSE wrapping", "type", fmt.Sprintf("%T", ev))
 		return nil
@@ -310,6 +312,30 @@ func (c *controllerV1) deliverToClient(ctx context.Context, workspaceID, clientI
 		return true
 	}
 	return root == current
+}
+
+// deliverReplayToClient reports whether a buffered event should be replayed
+// to a client that is resuming its stream. It applies the same scoping as
+// [controllerV1.deliverToClient], but never fails open: a client that has
+// not reported a session yet, or a session that cannot be resolved, gets no
+// scoped events. A replay is not what keeps a prompt from being stranded.
+// A client that reports its session is sent the pending prompts of that
+// session then (see Backend.republishPendingPrompts), so skipping here
+// loses nothing and cannot show a prompt to the wrong session.
+func (c *controllerV1) deliverReplayToClient(ctx context.Context, workspaceID, clientID string, ev any) bool {
+	sessionID, scoped := sessionScopedEventID(ev)
+	if !scoped {
+		return true
+	}
+	current, reported := c.backend.ClientCurrentSession(workspaceID, clientID)
+	if !reported || current == "" {
+		return false
+	}
+	if sessionID == current {
+		return true
+	}
+	root, err := c.backend.RootSessionID(ctx, workspaceID, sessionID)
+	return err == nil && root == current
 }
 
 // envelope marshals the inner event and wraps it in a pubsub.Payload.

@@ -135,6 +135,12 @@ func TestE2E_StalledStreamClosedOnOverflow(t *testing.T) {
 			Payload: message.Message{ID: fmt.Sprintf("m-%d", i), SessionID: "s-overflow", Role: message.Assistant},
 		})
 	}
+	// The event log records events asynchronously. Resume only once it
+	// has handed all of them to the stalled stream, as it has no more to
+	// drop for it afterwards.
+	require.Eventually(t, func() bool {
+		return backend.WorkspaceEventsRecordedForTest(h.workspace) >= 4096+64
+	}, 10*time.Second, time.Millisecond)
 	close(resume)
 	select {
 	case <-served:

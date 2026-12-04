@@ -287,3 +287,29 @@ func TestSendHiddenContinuation(t *testing.T) {
 	require.True(t, msg.HiddenUserMessage)
 	require.Equal(t, "Implement the plan.", msg.Prompt)
 }
+
+// TestSubscribeEventsIgnoresEventIDs checks that the id: lines the server
+// puts before events do not end the stream or produce events of their own.
+func TestSubscribeEventsIgnoresEventIDs(t *testing.T) {
+	t.Parallel()
+
+	payload := marshalSSEPayload(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "id: 3f9a1c0e52b7-1\ndata: %s\n\n", payload)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+		_, _ = fmt.Fprintf(w, "id: 3f9a1c0e52b7-2\ndata: %s\n\n", payload)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, err := captureClient(t, srv).SubscribeEvents(ctx, "ws1")
+	require.NoError(t, err)
+
+	var got int
+	for range events {
+		got++
+	}
+	require.Equal(t, 3, got)
+}

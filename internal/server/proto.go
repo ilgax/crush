@@ -221,11 +221,16 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
 	// detect a live subscriber; subscribing first guarantees that
 	// once a client appears attached, any published event is
 	// delivered rather than dropped on a not-yet-registered stream.
-	events, overflow, err := c.backend.SubscribeEventsWithOverflow(r.Context(), id)
+	//
+	// The stream also takes its snapshot of the events a reconnecting
+	// client missed in this step, which is what keeps replay and live
+	// events from overlapping or leaving a gap.
+	stream, err := c.backend.OpenEventStream(r.Context(), id, lastEventID(r))
 	if err != nil {
 		c.handleError(w, r, err)
 		return
 	}
+	events, overflow := stream.Events, stream.Overflow
 	sessions, err := c.backend.SubscribeClientSessions(r.Context(), id)
 	if err != nil {
 		c.handleError(w, r, err)
@@ -272,6 +277,27 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// A client that asked to resume either gets the events it missed or,
+	// when they are gone, a single event telling it to refetch. Replayed
+	// events are scoped to the client's current session like live ones.
+	if stream.Resync != "" {
+		slog.Info("Event stream cannot resume; asking the client to refetch",
+			"workspace", id, "client_id", clientID, "reason", stream.Resync)
+		if err := c.writeEvent(w, r, flusher, "", proto.ResyncRequired{Reason: stream.Resync}); err != nil {
+			writeFailed(err)
+			return
+		}
+	}
+	for _, ev := range stream.Replay {
+		if !c.deliverReplayToClient(r.Context(), id, clientID, ev.Msg) {
+			continue
+		}
+		if err := c.writeEvent(w, r, flusher, ev.ID, ev.Msg); err != nil {
+			writeFailed(err)
+			return
+		}
+	}
+
 	for {
 		select {
 		case <-r.Context().Done():
@@ -294,10 +320,10 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
 			if !ok {
 				return
 			}
-			if !c.deliverToClient(r.Context(), id, clientID, ev.Payload) {
+			if !c.deliverToClient(r.Context(), id, clientID, ev.Payload.Msg) {
 				continue
 			}
-			if err := c.writeEvent(w, r, flusher, ev.Payload); err != nil {
+			if err := c.writeEvent(w, r, flusher, ev.Payload.ID, ev.Payload.Msg); err != nil {
 				writeFailed(err)
 				return
 			}
@@ -306,7 +332,7 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
 				sessions = nil
 				continue
 			}
-			if err := c.writeEvent(w, r, flusher, sev); err != nil {
+			if err := c.writeEvent(w, r, flusher, "", sev); err != nil {
 				writeFailed(err)
 				return
 			}
@@ -339,11 +365,23 @@ func unblockWritesOnOverflow(flusher *http.ResponseController, overflow <-chan s
 	}
 }
 
+// lastEventID returns the ID of the last event a reconnecting client saw. It
+// is the Last-Event-ID header that EventSource sends on its own, or the
+// last_event_id query parameter for clients that cannot set headers.
+func lastEventID(r *http.Request) string {
+	if id := r.Header.Get("Last-Event-ID"); id != "" {
+		return id
+	}
+	return r.URL.Query().Get("last_event_id")
+}
+
 // writeEvent wraps a workspace event in its SSE envelope and writes it to
-// the stream. Events with no wire form are skipped. It returns an error
+// the stream, under id when it is not empty. Events that did not come from
+// the workspace's event log have no ID, which leaves the client's last ID
+// as it was. Events with no wire form are skipped. It returns an error
 // when the stream can no longer be written to, in which case the caller
 // ends the stream.
-func (c *controllerV1) writeEvent(w http.ResponseWriter, r *http.Request, flusher *http.ResponseController, ev any) error {
+func (c *controllerV1) writeEvent(w http.ResponseWriter, r *http.Request, flusher *http.ResponseController, id string, ev any) error {
 	wrapped := wrapEvent(ev)
 	if wrapped == nil {
 		return nil
@@ -353,7 +391,13 @@ func (c *controllerV1) writeEvent(w http.ResponseWriter, r *http.Request, flushe
 		c.server.logError(r, "Failed to marshal event", "error", err)
 		return nil
 	}
-	if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+	if id != "" {
+		// One write, so the id line cannot be separated from its data.
+		_, err = fmt.Fprintf(w, "id: %s\ndata: %s\n\n", id, data)
+	} else {
+		_, err = fmt.Fprintf(w, "data: %s\n\n", data)
+	}
+	if err != nil {
 		return err
 	}
 	if err := flusher.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
