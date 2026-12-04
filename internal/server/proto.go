@@ -272,11 +272,33 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Keepalives are written from this loop, the only writer, so a comment
+	// can never land inside an event. The timer restarts after every write,
+	// so only a stream that has been idle for the whole interval gets one.
+	var keepalive <-chan time.Time
+	var idle *time.Timer
+	if d := c.server.keepalive; d > 0 {
+		idle = time.NewTimer(d)
+		defer idle.Stop()
+		keepalive = idle.C
+	}
+	wrote := func() {
+		if idle != nil {
+			idle.Reset(c.server.keepalive)
+		}
+	}
+
 	for {
 		select {
 		case <-r.Context().Done():
 			c.server.logDebug(r, "Stopping event stream")
 			return
+		case <-keepalive:
+			if err := writeKeepalive(w, flusher); err != nil {
+				writeFailed(err)
+				return
+			}
+			wrote()
 		case <-overflow:
 			// The client stopped keeping up (a suspended or wedged
 			// terminal) and events were dropped for it, possibly a
@@ -301,6 +323,7 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
 				writeFailed(err)
 				return
 			}
+			wrote()
 		case sev, ok := <-sessions:
 			if !ok {
 				sessions = nil
@@ -310,8 +333,21 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
 				writeFailed(err)
 				return
 			}
+			wrote()
 		}
 	}
+}
+
+// writeKeepalive writes an SSE comment line, which clients ignore, so that
+// an idle stream still carries traffic.
+func writeKeepalive(w http.ResponseWriter, flusher *http.ResponseController) error {
+	if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+		return err
+	}
+	if err := flusher.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
 }
 
 // unblockWritesOnOverflow expires the stream's write deadline as soon as

@@ -118,6 +118,7 @@ workspace keeps the settings it was opened with. See
 | `CRUSH_SERVER_READY_TIMEOUT` | `2m`, or `10s`   | client  | How long a client waits for a server: `2m` for one it just started, `10s` for one already running. Takes a duration like `30s` or `2m`. |
 | `CRUSH_SERVER_IDLE_TIMEOUT`  | `60`             | server  | Seconds the server stays up after its last workspace closes. `0` means exit right away.    |
 | `CRUSH_SERVER_DETACH_GRACE`  | `10`             | server  | Seconds the server waits for a client that dropped off to come back. `0` means don't wait. |
+| `CRUSH_SERVER_KEEPALIVE`     | `15`             | server  | Seconds an idle event stream waits before the server sends a keepalive. `0` means never.   |
 | `CRUSH_DATA_DIR`             | `.crush`         | server  | Where project data goes when the client doesn't pass `--data-dir`.                         |
 | `CRUSH_SKIP_DATADIR_LOCK`    | off              | server  | Turns off the project lock file. Only for filesystems that don't support file locks.       |
 | `CRUSH_CACHE_DIR`            | `~/.cache/crush` | both    | Where the server folders go. See [Files](#files).                                          |
@@ -125,7 +126,7 @@ workspace keeps the settings it was opened with. See
 | `XDG_RUNTIME_DIR`, `TMPDIR`  | not set          | both    | Where the default socket goes. See [Addresses](#addresses).                                |
 
 If a value doesn't make sense, Crush quietly uses the default. Watch the units:
-`CRUSH_SERVER_READY_TIMEOUT` needs one, like `30s`, but the other two timeouts
+`CRUSH_SERVER_READY_TIMEOUT` needs one, like `30s`, but the other timeouts
 take a plain number of seconds, like `30`.
 
 The server reads its variables once, when it starts. When a client starts the

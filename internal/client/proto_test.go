@@ -287,3 +287,31 @@ func TestSendHiddenContinuation(t *testing.T) {
 	require.True(t, msg.HiddenUserMessage)
 	require.Equal(t, "Implement the plan.", msg.Prompt)
 }
+
+// TestSubscribeEventsIgnoresComments checks that SSE comment lines, such as
+// the server's keepalives, neither end the stream nor produce events.
+func TestSubscribeEventsIgnoresComments(t *testing.T) {
+	t.Parallel()
+
+	payload := marshalSSEPayload(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, ": keepalive\n\n")
+		_, _ = fmt.Fprint(w, ":\n\n")
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+		_, _ = fmt.Fprint(w, ": keepalive\n\n")
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, err := captureClient(t, srv).SubscribeEvents(ctx, "ws1")
+	require.NoError(t, err)
+
+	var got int
+	for range events {
+		got++
+	}
+	require.Equal(t, 2, got, "only the data lines are events")
+}

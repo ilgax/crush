@@ -150,6 +150,12 @@ func (c *Client) SubscribeEvents(ctx context.Context, id string) (<-chan any, er
 				continue
 			}
 
+			// Lines starting with a colon are SSE comments, such as the
+			// server's keepalives.
+			if line[0] == ':' {
+				continue
+			}
+
 			data, ok := bytes.CutPrefix(line, []byte("data:"))
 			if !ok {
 				slog.Warn("Invalid event format", "line", string(line))

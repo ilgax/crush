@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -127,6 +128,10 @@ type Server struct {
 	backend *backend.Backend
 	logger  *slog.Logger
 
+	// keepalive is how long an event stream may sit idle before the
+	// server writes a comment line to it. Zero disables keepalives.
+	keepalive time.Duration
+
 	// selfShutdown runs the shutdown the backend asks for at most once.
 	// selfShutdownStarted is set before that shutdown begins and
 	// selfShutdownDone is closed once it has finished, so [Server.Serve]
@@ -180,6 +185,7 @@ func NewServer(cfg *config.ConfigStore, network, address string) *Server {
 	s.Addr = address
 	s.network = network
 	s.selfShutdownDone = make(chan struct{})
+	s.keepalive = keepaliveFromEnv()
 
 	// The backend is created with a shutdown callback that triggers
 	// a graceful server shutdown (e.g. when the last workspace is
@@ -192,6 +198,25 @@ func NewServer(cfg *config.ConfigStore, network, address string) *Server {
 		s.h.Addr = address
 	}
 	return s
+}
+
+// DefaultKeepalive is how long an event stream may sit idle before the
+// server writes a keepalive comment to it. Mobile networks, NAT tables and
+// proxies drop connections that stay quiet for a while, and a quiet
+// workspace sends nothing otherwise. Overridable via CRUSH_SERVER_KEEPALIVE
+// (seconds; 0 turns keepalives off).
+const DefaultKeepalive = 15 * time.Second
+
+// keepaliveFromEnv returns the event stream keepalive interval, honoring a
+// CRUSH_SERVER_KEEPALIVE override in whole seconds. Zero is accepted and
+// disables keepalives; anything unparseable or negative uses the default.
+func keepaliveFromEnv() time.Duration {
+	if v := os.Getenv("CRUSH_SERVER_KEEPALIVE"); v != "" {
+		if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+			return time.Duration(secs) * time.Second
+		}
+	}
+	return DefaultKeepalive
 }
 
 // shutdownSelf starts the graceful shutdown the backend asks for when the

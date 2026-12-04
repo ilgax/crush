@@ -6,8 +6,15 @@ tags: Events, Event types, When you connect, Prompts and sessions
 ---
 
 The event stream uses Server-Sent Events. Each event is a single `data:` line
-followed by a blank line. The server sends no `event:` or `id:` lines and no
-keepalives, so a quiet workspace sends nothing at all.
+followed by a blank line. The server sends no `event:` or `id:` lines.
+
+A stream that has been quiet for 15 seconds gets a comment line, `: keepalive`,
+followed by a blank line. It keeps proxies, NATs, and mobile networks from
+dropping a connection that looks dead. Comments are part of the SSE format, so
+a client should ignore any line that starts with a colon. The interval is
+`CRUSH_SERVER_KEEPALIVE`, in seconds, and `0` turns keepalives off (see
+[Options](/server/configuration#options)). A comment is always written between
+two events, never inside one.
 
 This is what the server sent when a session was created:
 
