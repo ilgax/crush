@@ -77,6 +77,48 @@ These are the status codes you'll see:
 | `503`  | The server is shutting down. Start a new one and try again.                                                                                                                                                       |
 | `500`  | Anything else. Some bad requests end up here too, like a prompt with no text or a session ID that doesn't exist.                                                                                                  |
 
+## Versioning and capabilities
+
+`GET /v1/version` tells you what you're talking to:
+
+```json
+{
+  "version": "v0.101.0",
+  "commit": "…",
+  "build_id": "…",
+  "go_version": "go1.26.0",
+  "platform": "linux/arm64",
+  "api_version": 1,
+  "capabilities": ["auto_approve", "background_jobs", "sse"]
+}
+```
+
+`api_version` is an integer that starts at 1. It goes up only when a change
+could break a client that works today: removing or renaming a route, a field,
+or an event type, or changing what one means. Adding a route, a field, an
+event type, or a capability doesn't change it, so ignore fields and events you
+don't know.
+
+`capabilities` is a sorted list of the optional features this server supports.
+To use one, look for its name in the list instead of comparing Crush versions.
+Names are never reused for something else. This is the current list:
+
+| Capability        | What it means                                                  |
+| ----------------- | -------------------------------------------------------------- |
+| `auto_approve`    | `{id}/sessions/{sid}/auto-approve` exists.                     |
+| `background_jobs` | `{id}/agent/sessions/{sid}/jobs/running` exists.               |
+| `host_context`    | The `{id}/host-context` endpoints exist.                       |
+| `host_theme`      | The `{id}/theme` endpoints and the `host_theme` event exist.   |
+| `permission_mode` | `{id}/permissions/mode` exists.                                |
+| `pinentry`        | The server sends GPG prompts for you to answer.                |
+| `questions`       | The server sends question batches for you to answer.           |
+| `sse`             | `{id}/events` streams events.                                  |
+| `ssh_prompts`     | The server sends SSH prompts for you to answer.                |
+
+Servers from before these fields existed leave them out. If `api_version` is
+missing or `0`, treat the server as the oldest API with no capabilities, and
+fall back on `version`.
+
 ## Client IDs
 
 Pick a random UUID when your program starts, and use it for as long as the
@@ -517,7 +559,7 @@ Paths that start with `{id}/` are under `/v1/workspaces/`. For example,
 | Method   | Path                      | What it does                                                                                                                                                                     |
 | -------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`    | `/v1/health`              | Answers `200` when the server is up, and `503` once it's shutting down.                                                                                                          |
-| `GET`    | `/v1/version`             | Version, commit, build ID, Go version, and platform.                                                                                                                             |
+| `GET`    | `/v1/version`             | Version, commit, build ID, Go version, platform, API version, and [capabilities](#versioning-and-capabilities).                                                                |
 | `POST`   | `/v1/control`             | `{"command": "shutdown_if_idle"}` shuts the server down if no workspaces are open, and returns `409` if any are open or opening. `shutdown` is an older name for the same thing. |
 | `GET`    | `/v1/config`              | The server's own config.                                                                                                                                                         |
 | `DELETE` | `/v1/clients/{client_id}` | Retires a client and releases everything it holds.                                                                                                                               |

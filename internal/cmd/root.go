@@ -1200,6 +1200,8 @@ func restartIfStale(cmd *cobra.Command, hostURL *url.URL) (restarted bool, err e
 		"client_version", version.Version,
 		"server_build_id", vi.BuildID,
 		"client_build_id", version.BuildID,
+		"server_api_version", vi.APIVersion,
+		"client_api_version", proto.APIVersion,
 	}
 	// Every refusal — in use, too old to be asked, or unreachable — leads to
 	// the same safe outcome: keep using the running server. The wrapped
